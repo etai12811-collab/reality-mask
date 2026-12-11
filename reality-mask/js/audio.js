@@ -8,15 +8,17 @@ class Stretch extends AudioWorkletProcessor {
     super();
     this.buf = new Float32Array(sampleRate * 45);
     this.w = 0; this.read = 0; this.lag = 0; this.rate = 1; this.grain = false;
-    this.grains = [{ start: 0, i: 0 }, { start: 0, i: 0 }];
-    this.size = Math.floor(sampleRate * 0.09);
-    this.grains[1].i = this.size >> 1;
+    this.size = Math.floor(sampleRate * 0.12);
+    // ארבעה גרגירים חופפים, כדי שלא יישמע רטט
+    this.grains = [0, 1, 2, 3].map(n => ({ start: 0, i: Math.floor(this.size * n / 4) }));
     this.port.onmessage = e => Object.assign(this, e.data);
   }
   sample(pos) {
     const n = this.buf.length;
     const p = ((pos % n) + n) % n, i = Math.floor(p), f = p - i;
-    return this.buf[i] * (1 - f) + this.buf[(i + 1) % n] * f;
+    // אינטרפולציה חלקה (Hermite), פחות עיוות בהאטה
+    const b = this.buf, a = b[(i - 1 + n) % n], c = b[i], d = b[(i + 1) % n], e = b[(i + 2) % n];
+    return c + 0.5 * f * (d - a + f * (2 * a - 5 * c + 4 * d - e + f * (3 * (c - d) + e - a)));
   }
   process(inputs, outputs) {
     const input = inputs[0][0], out = outputs[0][0];
@@ -27,11 +29,14 @@ class Stretch extends AudioWorkletProcessor {
       if (this.grain) {                 // מתיחה בגרגירים: גובה הקול נשמר
         let v = 0;
         for (const g of this.grains) {
-          if (g.i >= this.size) { g.i = 0; g.start = Math.min(target, this.w - this.size - 2); }
+          if (g.i >= this.size) {
+            g.i = 0;
+            g.start = Math.min(target - Math.random() * sampleRate * 0.012, this.w - this.size - 3);
+          }
           v += this.sample(g.start + g.i) * Math.sin(Math.PI * g.i / this.size) ** 2;
           g.i++;
         }
-        out[k] = v;
+        out[k] = v * 0.5;
         this.read = target;
       } else {                          // כמו סרט: האטה מנמיכה את הקול
         if (Math.abs(this.read - target) > sampleRate * 0.4) this.read = target;
@@ -76,6 +81,67 @@ class Shatter extends AudioWorkletProcessor {   // רסיסים: חתיכות ק
     return true;
   }
 }
+class Clean extends AudioWorkletProcessor {   // מחליש בעדינות את רחש הרקע
+  constructor() {
+    super();
+    this.env = 0; this.gain = 1; this.amount = 0.5;
+    this.port.onmessage = e => Object.assign(this, e.data);
+  }
+  process(inputs, outputs) {
+    const input = inputs[0], output = outputs[0];
+    if (!input.length) return true;
+    const threshold = this.amount * 0.025;
+    for (let k = 0; k < output[0].length; k++) {
+      const level = Math.abs(input[0][k]);
+      this.env += (level - this.env) * (level > this.env ? 0.02 : 0.0004);
+      const target = threshold > 0 ? Math.min(1, Math.pow(this.env / threshold, 2)) : 1;
+      this.gain += (target - this.gain) * 0.003;
+      for (let c = 0; c < output.length; c++) output[c][k] = (input[c] || input[0])[k] * this.gain;
+    }
+    return true;
+  }
+}
+
+class Shards extends AudioWorkletProcessor {  // רסיסי זמן: קולות מרגעים שונים, מפוזרים במרחב
+  constructor() {
+    super();
+    this.buf = new Float32Array(sampleRate * 6);
+    this.w = 0; this.broken = 0;
+    this.voices = Array.from({ length: 6 }, () => ({ i: 0, size: 0, start: 0, speed: 1, pan: 0.5, wait: Math.random() * sampleRate }));
+    this.port.onmessage = e => Object.assign(this, e.data);
+  }
+  process(inputs, outputs) {
+    const input = inputs[0][0], L = outputs[0][0], R = outputs[0][1] || outputs[0][0];
+    const n = this.buf.length;
+    for (let k = 0; k < L.length; k++) {
+      this.buf[this.w % n] = input ? input[k] : 0;
+      this.w++;
+      let l = 0, r = 0;
+      for (const v of this.voices) {
+        if (v.wait > 0) { v.wait--; continue; }
+        if (v.i >= v.size) {
+          v.i = 0;
+          v.size = Math.floor(sampleRate * (0.15 + Math.random() * 0.35));
+          v.speed = [0.5, 0.75, 1, 1, 1, 1.5][Math.floor(Math.random() * 6)];
+          const delay = (0.1 + Math.random() * 4 * this.broken) * sampleRate;
+          v.start = this.w - delay - v.size * v.speed;
+          v.pan = Math.random();
+          v.wait = Math.floor(Math.random() * sampleRate * 0.5 * (1 - this.broken));
+          continue;
+        }
+        const p = v.start + v.i * v.speed, i = Math.floor(p), f = p - i;
+        const a = this.buf[((i % n) + n) % n], b = this.buf[(((i + 1) % n) + n) % n];
+        const s = (a + (b - a) * f) * Math.sin(Math.PI * v.i / v.size) ** 2;
+        l += s * (1 - v.pan); r += s * v.pan;
+        v.i++;
+      }
+      L[k] = l * 0.8; R[k] = r * 0.8;
+    }
+    return true;
+  }
+}
+registerProcessor("clean", Clean);
+registerProcessor("shards", Shards);
 registerProcessor("stretch", Stretch);
 registerProcessor("shatter", Shatter);
 `;
@@ -84,11 +150,12 @@ const Sound = {
   ctx: null, mic: null, master: null, analyser: null, worklets: false, current: null,
 
   async init(stream) {
-    const ctx = this.ctx = new AudioContext({ latencyHint: "interactive" });
-    await ctx.resume();
+    // מרווח קטן (40 אלפיות) כדי למנוע קטיעות כשהמסך עמוס
+    const ctx = this.ctx = new AudioContext({ latencyHint: 0.04 });
+    ctx.resume().catch(() => {});     // בלי לחיצה קודמת הדפדפן עשוי להשאיר אותו מושהה, ולכן לא ממתינים
     const limiter = ctx.createDynamicsCompressor();   // מגן על האוזניים מפיצוצים
-    limiter.threshold.value = -12;
-    limiter.ratio.value = 20;
+    limiter.threshold.value = -8;
+    limiter.ratio.value = 12;
     limiter.attack.value = 0.002;
     this.master = ctx.createGain();
     this.master.connect(limiter).connect(ctx.destination);
@@ -108,7 +175,6 @@ const Sound = {
     });
     this.mic.connect(this.splitter);
     this.spectrum = new Float32Array(this.analyser.frequencyBinCount);
-    if (stream && stream.getAudioTracks().length) ctx.createMediaStreamSource(stream).connect(this.mic);
 
     // בקובץ מקומי חלק מהדפדפנים חוסמים blob, ולכן יש גם ניסיון שני
     const urls = [
@@ -119,6 +185,71 @@ const Sound = {
       try { await ctx.audioWorklet.addModule(url()); this.worklets = true; break; }
       catch (e) { console.warn("worklet", e); }
     }
+
+    // שרשרת הכניסה: מסנן רעמים נמוכים, ואז ניקוי רחש
+    this.entry = ctx.createBiquadFilter();
+    this.entry.type = "highpass";
+    this.entry.frequency.value = 90;
+    if (this.worklets) {
+      this.clean = new AudioWorkletNode(ctx, "clean");
+      this.entry.connect(this.clean).connect(this.mic);
+    } else this.entry.connect(this.mic);
+    this.setStream(stream);
+  },
+
+  source: null,
+  setStream(stream) {
+    this.source?.disconnect();
+    this.source = null;
+    this.stereo = false;
+    if (stream && stream.getAudioTracks().length) {
+      this.source = this.ctx.createMediaStreamSource(stream);
+      this.source.connect(this.entry);
+    }
+  },
+
+  // צלילי ממשק קצרים, בעוצמה נמוכה: tick (פתיח), enter (כניסה), switch (מעבר מצב)
+  cue(kind) {
+    if (!this.ctx || this.ctx.state !== "running") return;
+    const t = this.ctx.currentTime;
+    const blip = (from, to, start, length, volume) => {
+      const osc = this.ctx.createOscillator(), env = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(from, t + start);
+      osc.frequency.exponentialRampToValueAtTime(to, t + start + length);
+      env.gain.setValueAtTime(0.0001, t + start);
+      env.gain.exponentialRampToValueAtTime(volume, t + start + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + start + length);
+      osc.connect(env).connect(this.master);
+      osc.onended = () => env.disconnect();
+      osc.start(t + start);
+      osc.stop(t + start + length + 0.05);
+    };
+    if (kind === "tick") { blip(220, 1400, 0, 1.2, 0.05); }
+    else if (kind === "enter") { blip(300, 1200, 0, 0.6, 0.07); blip(600, 2400, 0.1, 0.5, 0.04); }
+    else if (kind === "switch") { blip(900, 500, 0, 0.18, 0.06); blip(500, 1300, 0.16, 0.3, 0.06); }
+  },
+
+  setClean(amount) { this.clean?.port.postMessage({ amount }); },
+
+  // חלל (reverb) שנבנה בקוד: רעש דועך, שהולך ונעשה עמום
+  impulses: {},
+  impulse(seconds) {
+    if (!this.impulses[seconds]) {
+      const rate = this.ctx.sampleRate, length = Math.floor(rate * seconds);
+      const buffer = this.ctx.createBuffer(2, length, rate);
+      for (let c = 0; c < 2; c++) {
+        const data = buffer.getChannelData(c);
+        let smooth = 0;
+        for (let i = 0; i < length; i++) {
+          const t = i / length;
+          smooth += (Math.random() * 2 - 1 - smooth) * (0.9 - 0.75 * t);
+          data[i] = smooth * Math.pow(1 - t, 3) * Math.min(1, i / (rate * 0.012));
+        }
+      }
+      this.impulses[seconds] = buffer;
+    }
+    return this.impulses[seconds];
   },
 
   // עוצמת המיקרופון הרגעית
@@ -178,6 +309,12 @@ const Sound = {
     nodes.push(out);
     const kit = {
       ctx: this.ctx, input: this.mic, out, worklets: this.worklets,
+      reverb: seconds => {
+        const n = this.ctx.createConvolver();
+        n.buffer = this.impulse(seconds);
+        nodes.push(n);
+        return n;
+      },
       // יוצר צומת וזוכר אותו כדי לנתק אחר כך
       node: (type, settings = {}) => {
         const n = type === "gain" ? this.ctx.createGain()

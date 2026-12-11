@@ -1,8 +1,8 @@
 "use strict";
 // מצב 3: ראיית הד. העולם חשוך. צליל שולח גל אור בצבע שלו, והוא עצמו חוזר כהד מתכתי ארוך
 (() => {
-  const W = 1280, H = 720, MAX = 6;
-  let program, out;
+  const MAX = 6;
+  let program, out = null, W = 0, H = 0;
   let pulses = [], clock = 0, floor = 0.01, glow = 0, wait = 0, openGate = null;
   let lastColor = [0.2, 1, 0.85];
 
@@ -58,7 +58,6 @@
         o += front * (0.1 + edge);
         color = vec4(o, 1.0);
       }`);
-    out = GL.target(W, H);
   }
 
   const hsv = (h, s) => [0, 4, 2].map(n => {
@@ -88,6 +87,7 @@
   App.registerMode({
     id: "echo",
     name: "ראיית הד",
+    en: "ECHO VISION",
     params: [
       { id: "style", name: "מראה", options: ["צבעי צליל", "צבע אמיתי", "קשת"], value: 0 },
       { id: "colorBy", name: "צבע לפי", options: ["סוג צליל", "כיוון"], value: 0 },
@@ -105,11 +105,18 @@
       glow = 0;
     },
 
+    leave() { GL.release(out); out = null; W = H = 0; },
     pulse() { manual = true; },
 
     status: () => Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו (הגל מהמרכז)",
 
     render(env, p) {
+      const [w, h] = GL.fit(env.w, env.h, 1600);
+      if (w !== W || h !== H) {
+        GL.release(out);
+        [W, H] = [w, h];
+        out = GL.target(W, H);
+      }
       clock += env.dt;
       wait -= env.dt;
       const level = env.level;
@@ -163,9 +170,10 @@
         d.connect(fb).connect(d);
         d.connect(metal);
       }
-      const direct = node("gain", { gain: 0.6 });
+      const direct = node("gain", { gain: 0.5 });
       level.connect(direct).connect(dest);
       metal.connect(dest);
+      level.connect(kit.reverb(4.5)).connect(dest);     // זנב ארוך וחלק
 
       openGate = () => {
         const t = ctx.currentTime;

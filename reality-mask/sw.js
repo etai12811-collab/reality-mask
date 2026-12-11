@@ -1,5 +1,5 @@
-// שומר עותק כדי שהאפליקציה תיפתח גם בלי אינטרנט. כשיש רשת, תמיד מביאים את החדש
-const CACHE = "reality-mask-v1";
+﻿// ׳©׳•׳׳¨ ׳¢׳•׳×׳§ ׳›׳“׳™ ׳©׳”׳׳₪׳׳™׳§׳¦׳™׳” ׳×׳™׳₪׳×׳— ׳’׳ ׳‘׳׳™ ׳׳™׳ ׳˜׳¨׳ ׳˜. ׳›׳©׳™׳© ׳¨׳©׳×, ׳×׳׳™׳“ ׳׳‘׳™׳׳™׳ ׳׳× ׳”׳—׳“׳©
+const CACHE = "reality-mask-v2";
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET" || !event.request.url.startsWith(self.registration.scope)) return;

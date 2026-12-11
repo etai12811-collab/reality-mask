@@ -1,8 +1,10 @@
 "use strict";
 // מצב 1: הילוך איטי. המציאות מאטה, ואחרי מספר שניות שנבחר מתאפסת בבת אחת להווה
 (() => {
-  const FW = 480, FH = 270, FRAMES = 360;
-  let copy, mix, ring, out;
+  // איכות: כמה גדולה כל תמונה בזיכרון, וכמה תמונות נשמרות
+  const QUALITY = [{ long: 1280, frames: 130 }, { long: 960, frames: 220 }];
+  let copy, mix, ring = null, out = null, key = "";
+  let FW = 0, FH = 0, FRAMES = 0;
   let head = 0, count = 0, clock = 0, lastStore = 0, play = 0, fade = 1, settings = "", now = false;
   const state = { lag: 0, rate: 1, left: 0 };
 
@@ -21,8 +23,23 @@
           c = mix(c, vec3(1.0), (uv.x - 0.35) / 0.3 < progress ? 0.8 : 0.2);
         color = vec4(c, 1.0);
       }`);
+  }
+
+  function release() {
+    ring?.forEach(s => GL.release(s.target));
+    GL.release(out);
+    ring = out = null;
+    key = "";
+  }
+
+  function allocate(env, quality) {
+    release();
+    const q = QUALITY[quality];
+    [FW, FH] = GL.fit(env.w, env.h, q.long);
+    FRAMES = q.frames;
     ring = Array.from({ length: FRAMES }, () => ({ target: GL.target(FW, FH), time: 0 }));
     out = GL.target(FW, FH);
+    key = env.w + "x" + env.h + ":" + quality;
   }
 
   // המשבצת ה-i אחורה (0 = החדשה ביותר)
@@ -37,29 +54,33 @@
   App.registerMode({
     id: "slow",
     name: "הילוך איטי",
+    en: "SLOW MOTION",
     params: [
       { id: "speed", name: "מהירות", min: 0.1, max: 0.9, step: 0.05, value: 0.4 },
-      { id: "period", name: "איפוס כל (שניות)", min: 3, max: 40, step: 1, value: 15 },
+      { id: "period", name: "איפוס כל (שניות)", min: 3, max: 40, step: 1, value: 12 },
+      { id: "quality", name: "תמונה", options: ["חדה", "חלקה"], value: 0 },
       { id: "style", name: "סגנון קול", options: ["מתכתי", "תת-ימי", "זכוכית"], value: 0 },
-      { id: "wet", name: "עוצמת אפקט", min: 0, max: 1, step: 0.1, value: 0.6 }
+      { id: "wet", name: "עוצמת אפקט", min: 0, max: 1, step: 0.1, value: 0.5 }
     ],
 
     enter() {
-      if (!ring) setup();
+      if (!copy) setup();
       reset();
       settings = "";
     },
 
+    leave: release,
     pulse() { now = true; },     // כפתור ◎: חזרה מיידית להווה
 
     render(env, p) {
-      const key = p.speed + ":" + p.period;
-      if (now || (settings && key !== settings) || clock >= p.period) reset();
+      if (key !== env.w + "x" + env.h + ":" + p.quality) { allocate(env, p.quality); reset(); }
+      const next = p.speed + ":" + p.period;
+      if (now || (settings && next !== settings) || clock >= p.period) reset();
       now = false;
-      settings = key;
+      settings = next;
       clock += env.dt;
 
-      // ככל שהמחזור ארוך יותר שומרים פחות פריימים בשנייה, כדי שהזיכרון יספיק
+      // ככל שהמחזור ארוך יותר שומרים פחות תמונות בשנייה, כדי שהזיכרון יספיק
       const fps = Math.min(30, (FRAMES - 10) / (p.period * (1 - p.speed) + 0.5));
       if (!count || clock - lastStore >= 1 / fps - 0.004) {
         const slot = ring[head];
@@ -79,7 +100,8 @@
       let i = 0;
       while (i < count - 1 && back(i).time > play) i++;
       const a = back(i), b = back(Math.max(0, i - 1));
-      const f = b.time > a.time ? Math.min(1, Math.max(0, (play - a.time) / (b.time - a.time))) : 0;
+      let f = b.time > a.time ? Math.min(1, Math.max(0, (play - a.time) / (b.time - a.time))) : 0;
+      f = Math.min(1, Math.max(0, (f - 0.3) / 0.4));   // מעבר קצר בין תמונות, כדי למעט בכפילויות
       GL.draw(mix, { a: a.target.tex, b: b.target.tex, f, fade, progress: clock / p.period, res: [FW, FH] }, out);
       return out.tex;
     },
@@ -93,48 +115,47 @@
       input.connect(stretch);
       const dry = node("gain");
       stretch.connect(dry).connect(dest);
+      // חלל רחב ונעים מאחורי הכול
+      const space = node("gain", { gain: 0.25 });
+      stretch.connect(kit.reverb(2.8)).connect(space).connect(dest);
 
-      // מתכתי: שני מסנני מסרק קצרים שמצלצלים
+      // מתכתי: שני מסנני מסרק קצרים, מרוככים
       const metal = node("gain", { gain: 0 });
+      const soften = node("filter", { type: "lowpass", frequency: 5200 });
       for (const time of [0.0063, 0.0097]) {
         const d = node("delay", { delayTime: time });
-        const fb = node("gain", { gain: 0.78 });
+        const fb = node("gain", { gain: 0.66 });
         stretch.connect(d);
         d.connect(fb).connect(d);
-        d.connect(metal);
+        d.connect(soften);
       }
-      metal.connect(dest);
+      soften.connect(metal).connect(dest);
 
       // תת-ימי: מסנן נמוך שמתנדנד
       const water = node("gain", { gain: 0 });
-      const low = node("filter", { type: "lowpass", frequency: 600, Q: 9 });
-      const lfo = node("osc", { frequency: 0.7 });
-      const depth = node("gain", { gain: 320 });
+      const low = node("filter", { type: "lowpass", frequency: 700, Q: 5 });
+      const lfo = node("osc", { frequency: 0.5 });
+      const depth = node("gain", { gain: 300 });
       lfo.connect(depth).connect(low.frequency);
       stretch.connect(low).connect(water).connect(dest);
+      water.connect(kit.reverb(3.5)).connect(dest);
 
-      // זכוכית: תדרים גבוהים עם הד קצר
+      // זכוכית: תדרים גבוהים עם חלל ארוך
       const glass = node("gain", { gain: 0 });
-      const high = node("filter", { type: "highpass", frequency: 900 });
-      const echo = node("delay", { delayTime: 0.085 });
-      const echoBack = node("gain", { gain: 0.6 });
-      stretch.connect(high).connect(echo);
-      echo.connect(echoBack).connect(echo);
-      high.connect(glass);
-      echo.connect(glass);
-      glass.connect(dest);
+      const high = node("filter", { type: "highpass", frequency: 800 });
+      stretch.connect(high).connect(glass).connect(kit.reverb(4)).connect(dest);
 
       let last = "";
       return {
         update(env, p) {
           if (kit.worklets) stretch.port.postMessage({ lag: state.lag, rate: state.rate, grain: p.style === 2 });
-          const key = p.style + ":" + p.wet;
-          if (key === last) return;
-          last = key;
+          const k = p.style + ":" + p.wet;
+          if (k === last) return;
+          last = k;
           const t = ctx.currentTime;
-          const level = [0.35, 1.1, 0.8][p.style];
+          const level = [0.35, 0.9, 0.9][p.style];
           [metal, water, glass].forEach((g, i) => g.gain.setTargetAtTime(i === p.style ? p.wet * level : 0, t, 0.08));
-          dry.gain.setTargetAtTime(1 - p.wet * 0.75, t, 0.08);
+          dry.gain.setTargetAtTime(1 - p.wet * 0.6, t, 0.08);
         }
       };
     }

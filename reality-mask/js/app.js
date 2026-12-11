@@ -1,65 +1,98 @@
 "use strict";
-// מחבר הכול: מצלמה, לולאת הציור, תפריט והגדרות כלליות
+// מחבר הכול. זרימת ההופעה: המצלמה נדלקת מיד ← פתיח הולוגרפי ← "הנהן פעמיים" ← המצבים.
+// בהופעה: הנהון כפול = המצב הבא. הגדרות: לחיצה על המסך פותחת לוח מגע.
 
 (() => {
   const $ = id => document.getElementById(id);
+  const SHOW_ORDER = ["trails", "slow", "echo", "shards"];      // סדר המצבים בהופעה
+  const SHOW_DEFAULT = { trails: true, slow: true, echo: true, shards: false };
+  const RES = [[1920, 1080], [2560, 1440], [3840, 2160], [1280, 720]];
 
   const GLOBAL = [
     { id: "view", name: "תצוגה", options: ["משקפת VR", "מסך אחד"], value: 0 },
-    { id: "volume", name: "עוצמת שמע", min: 0, max: 1, step: 0.1, value: 0.6 },
+    { id: "volume", name: "עוצמת שמע", min: 0, max: 1, step: 0.05, value: 0.6 },
+    { id: "sharp", name: "חדות תמונה", min: 0, max: 1.5, step: 0.1, value: 0.6 },
     { id: "sep", name: "מרחק בין העיניים", min: -0.4, max: 0.4, step: 0.02, value: 0 },
     { id: "size", name: "גודל התמונה", min: 0.5, max: 1.4, step: 0.05, value: 0.95 },
     { id: "lens", name: "תיקון עדשות", min: 0, max: 0.6, step: 0.02, value: 0.2 },
     { id: "zoom", name: "זום", min: 0.6, max: 2, step: 0.05, value: 1 },
     { id: "mirror", name: "תמונת מראה", options: ["כבוי", "פועל"], value: 0 },
+    { id: "resolution", name: "רזולוציית מצלמה", options: ["1080p", "1440p", "4K", "720p"], value: 0 },
+    { id: "lensType", name: "עדשה", options: ["1x ראשית", "0.5x רחבה"], value: 0 },
     { id: "camera", name: "מצלמה", options: ["אוטומטית"], value: 0 },
-    { id: "gestures", name: "תנועות ראש", options: ["פועל", "כבוי"], value: 0 },
+    { id: "micDevice", name: "מיקרופון", options: ["אוטומטי"], value: 0 },
+    { id: "clean", name: "ניקוי רעש", min: 0, max: 1, step: 0.1, value: 0.4 },
+    { id: "gestures", name: "הנהונים", options: ["פועל", "כבוי"], value: 0 },
+    { id: "nod", name: "רגישות הנהון (נמוך = רגיש יותר)", min: 5, max: 30, step: 1, value: 11 },
+    { id: "tilt", name: "החלפת מצב בהטיית ראש", options: ["כבוי", "פועל"], value: 0 },
     { id: "flip", name: "כיוון הטיה", options: ["רגיל", "הפוך"], value: 0 },
-    { id: "strength", name: "חדות תנועה נדרשת", min: 8, max: 35, step: 1, value: 16 }
+    { id: "strength", name: "חדות הטיה נדרשת", min: 8, max: 35, step: 1, value: 16 },
+    { id: "intro", name: "פתיח בהפעלה", options: ["פועל", "כבוי"], value: 0 }
   ];
-  const global = id => App.get("global", GLOBAL.find(p => p.id === id));
+  const find = id => GLOBAL.find(p => p.id === id);
+  const global = id => App.get("global", find(id));
+  const showParam = id => ({ id: "in_" + id, name: id, options: ["בהופעה", "מחוץ להופעה"], value: SHOW_DEFAULT[id] === false ? 1 : 0 });
+  const inShow = id => App.get("show", showParam(id)) === 0;
 
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
 
-  let stream = null, demo = null, cameraTex, cameras = [];
-  let modeIndex = 0, itemIndex = 0, menuOpen = false, hudUntil = 0, hudDirty = true;
-  let last = 0, lastVideoTime = -1, lastMotion = 0, lastHud = 0, prevGray = null;
-  const motion = { amount: 0, side: 0, spread: 0 };   // spread = איזה חלק מהתמונה השתנה
+  let stream = null, demo = null, cameraTex, cameras = [], mics = [], micStream = null, diag = "";
+  let phase = "boot", phaseStart = 0, banner = null, panelOpen = false;
+  let modeIndex = 0, activeMode = null, soundCued = false;
+  let last = 0, lastVideoTime = -1, lastMotion = 0, prevGray = null;
+  const motion = { amount: 0, side: 0, spread: 0 };
   const small = Object.assign(document.createElement("canvas"), { width: 64, height: 36 });
   const smallCtx = small.getContext("2d", { willReadFrequently: true });
-
   const mode = () => App.modes[modeIndex];
-  // פריטי התפריט: קודם של המצב, אחר כך הכלליים
-  const items = () => [
-    ...mode().params.map(p => ({ scope: mode().id, p })),
-    ...GLOBAL.map(p => ({ scope: "global", p }))
-  ];
 
   // ---------- מצלמה ומיקרופון ----------
 
   async function openCamera() {
+    const [w, h] = RES[global("resolution")];
     const chosen = cameras[global("camera") - 1];
-    const video16x9 = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    const base = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } };
     const next = await navigator.mediaDevices.getUserMedia({
-      video: chosen ? { ...video16x9, deviceId: { exact: chosen.deviceId } } : { ...video16x9, facingMode: { ideal: "environment" } }
+      video: chosen ? { ...base, deviceId: { exact: chosen.deviceId } } : { ...base, facingMode: { ideal: "environment" } }
     });
-    if (stream) stream.getVideoTracks().forEach(t => t.stop());
+    stream?.getVideoTracks().forEach(t => t.stop());
     stream = next;
-    // זווית רחבה ככל האפשר, אם הטלפון מאפשר
-    const track = stream.getVideoTracks()[0];
-    const zoom = track.getCapabilities?.().zoom;
-    if (zoom) track.applyConstraints({ advanced: [{ zoom: zoom.min }] }).catch(() => {});
     video.srcObject = stream;
     await video.play();
+    await applyLens();
+  }
+
+  // עדשה 1x או 0.5x: דרך הזום של המצלמה. אם אין זום מתחת ל-1, צריך לבחור מצלמה אחרת מהרשימה
+  async function applyLens() {
+    const track = stream?.getVideoTracks()[0];
+    if (!track) return;
+    const caps = track.getCapabilities?.() || {};
+    const z = caps.zoom;
+    if (z) {
+      const wide = global("lensType") === 1;
+      const want = wide ? z.min : Math.min(Math.max(1, z.min), z.max);
+      await track.applyConstraints({ advanced: [{ zoom: want }] }).catch(() => {});
+    }
+    if (caps.focusMode?.includes("continuous")) await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+    const s = track.getSettings?.() || {};
+    diag = `${track.label || "מצלמה"} · ${video.videoWidth}×${video.videoHeight} · זום ${z ? z.min + "–" + z.max : "לא נתמך"}` +
+      (global("lensType") === 1 && (!z || z.min >= 1) ? " · אין 0.5 בזום: נסה מצלמה אחרת מהרשימה" : "") +
+      (s.zoom ? " · כעת " + (+s.zoom).toFixed(2) : "");
   }
 
   async function openMic() {
+    const chosen = mics[global("micDevice") - 1];
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } }
+      const next = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 },
+          ...(chosen ? { deviceId: { exact: chosen.deviceId } } : {})
+        }
       });
+      micStream?.getTracks().forEach(t => t.stop());
+      return (micStream = next);
     } catch (e) {
       console.warn("mic", e);
       return null;
@@ -106,66 +139,122 @@
     prevGray = gray;
   }
 
-  // ---------- תפריט ופקודות ----------
+  // ---------- זרימת ההופעה ----------
 
-  function format(scope, p) {
-    const v = App.get(scope, p);
-    return p.options ? p.options[v] || p.options[0] : String(v);
-  }
+  const showModes = () => {
+    const list = SHOW_ORDER.filter(id => inShow(id)).map(id => App.modes.findIndex(m => m.id === id)).filter(i => i >= 0);
+    return list.length ? list : App.modes.map((m, i) => i);
+  };
 
-  function showHud(seconds) {
-    hudUntil = performance.now() / 1000 + seconds;
-    hudDirty = true;
-  }
-
-  function drawHud() {
-    if (menuOpen) {
-      const rows = items().map((it, i) => ({ label: it.p.name, value: format(it.scope, it.p), selected: i === itemIndex }));
-      View.drawHud(mode().name, rows, "הטיה: שינוי · הנהון: הבא · שני הנהונים: סגירה");
-    } else {
-      View.drawHud(mode().name, [], mode().status ? mode().status() : "");
+  function enterMode(index, announce = true) {
+    activeMode?.leave?.();
+    modeIndex = index;
+    activeMode = mode();
+    try {
+      activeMode.enter();
+      Sound.use(activeMode);
+    } catch (e) {
+      console.error(e);
+      $("gateMsg").textContent = e.message;
     }
-    hudDirty = false;
+    App.values.mode = activeMode.id;
+    App.save();
+    phase = "run";
+    const list = showModes();
+    if (announce) {
+      banner = { en: activeMode.en || activeMode.name, index: Math.max(0, list.indexOf(index)) + 1, total: list.length, start: performance.now() / 1000 };
+      Sound.cue("switch");
+    }
+  }
+
+  function startShow() {
+    Sound.cue("enter");
+    enterMode(showModes()[0]);
+  }
+
+  function step(dir) {
+    const list = showModes();
+    const pos = list.indexOf(modeIndex);
+    enterMode(list[(pos + dir + list.length * 2) % list.length]);
+  }
+
+  function act(action) {
+    if (action === "nod2") (phase === "run" ? step(1) : startShow());
+    else if (action === "nextMode") (phase === "run" ? step(1) : startShow());
+    else if (action === "prevMode") (phase === "run" ? step(-1) : startShow());
+    else if (action === "pulse") activeMode?.pulse?.();
+    else if (action === "view") { App.step("global", find("view"), 1); refreshPanel(); }
+    else if (action === "panel") togglePanel();
+  }
+
+  // ---------- לוח ההגדרות ----------
+
+  function changed(scope, p) {
+    applyGlobal();
+    if (demo) return;
+    if (p.id === "camera" || p.id === "resolution") openCamera().catch(e => console.warn(e)).then(refreshPanel);
+    if (p.id === "lensType") applyLens().then(refreshPanel);
+    if (p.id === "micDevice") openMic().then(s => s && Sound.setStream(s));
+  }
+
+  function field(scope, p) {
+    if (p.options) {
+      return { kind: "options", label: p.name, options: p.options, get: () => App.get(scope, p), set: i => { App.set(scope, p, i); changed(scope, p); } };
+    }
+    return { kind: "range", label: p.name, min: p.min, max: p.max, step: p.step, get: () => App.get(scope, p), set: v => { App.set(scope, p, v); changed(scope, p); } };
+  }
+
+  function sections() {
+    const m = mode();
+    return [
+      {
+        title: "מצבים (לחיצה מעבירה מיד)",
+        items: [{
+          kind: "buttons",
+          buttons: App.modes.map((x, i) => ({ label: x.name, active: phase === "run" && i === modeIndex, onClick: () => { togglePanel(false); enterMode(i); } }))
+        }, {
+          kind: "buttons",
+          buttons: [
+            { label: "פתיח מחדש", onClick: () => { togglePanel(false); restartIntro(); } },
+            { label: "הדמיית הנהון כפול", onClick: () => { togglePanel(false); act("nod2"); } }
+          ]
+        }]
+      },
+      { title: "הגדרות של " + m.name, items: m.params.map(p => field(m.id, p)) },
+      { title: "בהופעה (הנהון כפול עובר ביניהם)", items: App.modes.map(x => { const p = showParam(x.id); p.name = x.name; return field("show", p); }) },
+      { title: "תמונה ומצלמה", items: ["view", "sharp", "lensType", "resolution", "camera", "zoom", "sep", "size", "lens", "mirror"].map(id => field("global", find(id))) },
+      { title: "שמע", items: ["volume", "clean", "micDevice"].map(id => field("global", find(id))) },
+      { title: "תנועות ראש", items: ["gestures", "nod", "tilt", "flip", "strength", "intro"].map(id => field("global", find(id))) },
+      { title: "אבחון", items: [{ kind: "info", text: diag || "אין מצלמה (הדגמה)" }, { kind: "info", text: Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו" }] }
+    ];
+  }
+
+  function refreshPanel() { if (Panel.visible) Panel.render(); }
+
+  function togglePanel(force) {
+    panelOpen = force === undefined ? !panelOpen : force;
+    Panel.show(panelOpen);
+    applyGlobal();
   }
 
   function applyGlobal() {
     Sound.setVolume(global("volume"));
-    Input.options.gestures = global("gestures") === 0;
+    Sound.setClean(global("clean"));
+    Input.options.enabled = global("gestures") === 0 && !panelOpen;
+    Input.options.tilt = global("tilt") === 1;
     Input.options.flip = global("flip") === 1;
     Input.options.strength = global("strength");
+    Input.options.nod = global("nod");
   }
 
-  function setMode(index) {
-    modeIndex = (index + App.modes.length) % App.modes.length;
-    itemIndex = 0;
-    try {
-      mode().enter();
-      Sound.use(mode());
-      App.values.mode = mode().id;
-      App.save();
-    } catch (e) {
-      console.error(e);
-      $("error").textContent = e.message;
-    }
-    showHud(menuOpen ? 10 : 1.8);
-  }
-
-  function changeItem(dir) {
-    const it = items()[itemIndex];
-    App.step(it.scope, it.p, dir);
-    applyGlobal();
-    if (it.p.id === "camera" && !demo) openCamera().catch(e => console.warn(e));
-  }
-
-  function act(action) {
-    if (action === "nextMode") setMode(modeIndex + 1);
-    else if (action === "prevMode") setMode(modeIndex - 1);
-    else if (action === "menu") { menuOpen = !menuOpen; showHud(menuOpen ? 10 : 0); }
-    else if (action === "nextItem") { if (menuOpen) itemIndex = (itemIndex + 1) % items().length; else menuOpen = true; showHud(10); }
-    else if (action === "up" || action === "down") { if (!menuOpen) menuOpen = true; else changeItem(action === "up" ? 1 : -1); showHud(10); }
-    else if (action === "pulse") mode().pulse?.();
-    else if (action === "view") { App.step("global", GLOBAL[0], 1); showHud(1.5); }
-    else if (action === "pad") $("pad").hidden = !$("pad").hidden;
+  function restartIntro() {
+    activeMode?.leave?.();
+    activeMode = null;
+    Sound.use({});
+    banner = null;
+    phase = global("intro") === 0 ? "intro" : "wait";
+    phaseStart = performance.now() / 1000;
+    soundCued = false;
   }
 
   // ---------- לולאת הציור ----------
@@ -198,30 +287,39 @@
     }
 
     Input.pollGamepad();
-    const env = { camera: cameraTex, dt, newFrame, motion, level: Sound.level(), rotation: Input.rotation };
-    const params = App.params(mode().id, mode().params);
-    let image;
-    try {
-      image = mode().render(env, params);
-    } catch (e) {
-      console.error(e);
-      $("error").textContent = e.message;
-      image = cameraTex;
-    }
-    Sound.current?.update(env, params);
+    if (phase === "intro" && t - phaseStart > Holo.INTRO) { phase = "wait"; phaseStart = t; }
+    if (phase === "intro" && !soundCued) { Sound.cue("tick"); soundCued = true; }
 
-    const now = performance.now() / 1000;
-    if (menuOpen && now > hudUntil) menuOpen = false;
-    View.hudAlpha = now < hudUntil ? 1 : 0;
-    if (View.hudAlpha && (hudDirty || now - lastHud > 0.25)) {
-      drawHud();
-      lastHud = now;
+    const env = {
+      camera: cameraTex, dt, newFrame, motion, level: Sound.level(), rotation: Input.rotation,
+      w: demo ? demo.canvas.width : video.videoWidth, h: demo ? demo.canvas.height : video.videoHeight
+    };
+    let image = cameraTex;                  // בפתיח ובהמתנה רואים את המציאות כמו שהיא
+    if (phase === "run" && activeMode) {
+      const params = App.params(activeMode.id, activeMode.params);
+      try {
+        image = activeMode.render(env, params);
+      } catch (e) {
+        console.error(e);
+        $("gateMsg").textContent = e.message;
+      }
+      Sound.current?.update(env, params);
     }
+
+    // כותרות הולוגרמה
+    if (banner && t - banner.start > Holo.BANNER) banner = null;
+    const shown = Holo.draw(View.hudCtx, {
+      phase, t: t - phaseStart, time: t, banner: banner && { ...banner, t: t - banner.start },
+      modes: showModes().map(i => App.modes[i]), soundLocked: Sound.ctx && Sound.ctx.state !== "running"
+    });
+    View.hudAlpha = shown ? 1 : 0;
+    if (shown) View.uploadHud();
+
     View.show(image, {
       vr: global("view") === 0 ? 1 : 0,
       sep: global("sep"), size: global("size"), lens: global("lens"), zoom: global("zoom"),
-      mirror: global("mirror"),
-      aspect: demo ? 16 / 9 : video.videoWidth / video.videoHeight
+      mirror: global("mirror"), sharp: global("sharp"),
+      aspect: env.w / env.h
     });
   }
 
@@ -232,48 +330,62 @@
     try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) { /* לא נתמך */ }
   }
 
+  function gate(message) {
+    $("gateMsg").textContent = message;
+    $("gate").hidden = false;
+  }
+
   async function start(useDemo) {
-    $("error").textContent = "";
+    $("gate").hidden = true;
     try {
-      // מסך מלא לרוחב, כמו שצריך במשקפת (חייב לקרות מיד אחרי הלחיצה)
-      if (matchMedia("(pointer: coarse)").matches) {
-        document.documentElement.requestFullscreen?.()
-          .then(() => screen.orientation?.lock?.("landscape"))
-          .catch(() => {});
-      }
       GL.init($("screen"));
       View.init($("screen"));
       cameraTex = GL.texture();
-      let micStream = null;
+      let mic = null;
       if (useDemo) {
         demo = demoSource();
         App.values["global.view"] = App.values["global.view"] ?? 1;
       } else {
         await openCamera();
         cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
-        GLOBAL.find(p => p.id === "camera").options = ["אוטומטית", ...cameras.map((c, i) => c.label || "מצלמה " + (i + 1))];
-        micStream = await openMic();
+        find("camera").options = ["אוטומטית", ...cameras.map((c, i) => c.label || "מצלמה " + (i + 1))];
+        await applyLens();
+        mic = await openMic();
+        mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+        find("micDevice").options = ["אוטומטי", ...mics.map((m, i) => m.label || "מיקרופון " + (i + 1))];
       }
-      try { await Sound.init(micStream); } catch (e) { console.warn("audio", e); }
+      try { await Sound.init(mic); } catch (e) { console.warn("audio", e); }
       await Input.startMotion();
       applyGlobal();
       keepAwake();
-      $("start").hidden = true;
-      $("pad").hidden = false;
-      const saved = App.modes.findIndex(m => m.id === App.values.mode);
-      setMode(Math.max(0, saved));
       last = performance.now() / 1000;
+      restartIntro();
       requestAnimationFrame(frame);
     } catch (e) {
       console.error(e);
-      $("error").textContent = "לא הצלחתי להתחיל: " + e.message;
+      gate("לא הצלחתי להתחיל: " + e.message + "\nבדוק שאישרת מצלמה ומיקרופון.");
     }
   }
 
-  App.load();
-  Input.init(act, () => menuOpen);
-  $("startBtn").onclick = () => start(false);
-  $("demoBtn").onclick = () => start(true);
+  // לחיצה קצרה על המסך: הפעם הראשונה פותחת את הקול, ואחר כך פותחת/סוגרת את ההגדרות
+  let down = null;
+  $("screen").addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  $("screen").addEventListener("pointerup", e => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12 || performance.now() - down.t > 600) return;
+    down = null;
+    if (!document.fullscreenElement && !matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+    if (Sound.ctx && Sound.ctx.state !== "running") { Sound.ctx.resume(); return; }
+    togglePanel();
+  });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && wakeLock) keepAwake(); });
+
+  App.load();
+  Panel.init($("panel"), sections);
+  Input.init(act);
+  $("gateBtn").onclick = () => start(false);
+  $("demoBtn").onclick = () => start(true);
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  start(new URLSearchParams(location.search).has("demo"));     // המצלמה נדלקת מיד
 })();

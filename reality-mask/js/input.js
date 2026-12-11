@@ -1,23 +1,19 @@
 "use strict";
-// קלט: כל מקור (כפתור, מקלדת, שלט, תנועת ראש) מתורגם לאותן פקודות
+// קלט: מקלדת, שלט Bluetooth, והנהונים. בהופעה רק הנהון כפול (מעבר בין מצבים).
+// כל מקור מתורגם לפקודות: nod2, nextMode, prevMode, pulse, view, panel
 const Input = {
   act: () => {},
-  options: { gestures: true, flip: false, strength: 16 },
-  menuOpen: () => false,
+  options: { enabled: true, tilt: false, flip: false, strength: 16, nod: 11 },
 
-  init(act, menuOpen) {
+  init(act) {
     this.act = act;
-    this.menuOpen = menuOpen;
-
-    for (const button of document.querySelectorAll("#pad button")) {
-      button.addEventListener("click", () => this.act(button.dataset.action));
-    }
     const keys = {
-      ArrowRight: "nextMode", ArrowLeft: "prevMode", ArrowUp: "up", ArrowDown: "down",
-      KeyM: "menu", Enter: "menu", Tab: "nextItem", KeyN: "nextItem", Space: "pulse", KeyV: "view", KeyH: "pad"
+      Enter: "nod2",            // מדמה הנהון כפול (לבדיקה בלי משקפת)
+      ArrowRight: "nextMode", ArrowLeft: "prevMode", Space: "pulse",
+      KeyV: "view", KeyP: "panel", KeyM: "panel"
     };
     addEventListener("keydown", e => {
-      if (!keys[e.code]) return;
+      if (!keys[e.code] || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       e.preventDefault();
       this.act(keys[e.code]);
     });
@@ -28,24 +24,22 @@ const Input = {
   pollGamepad() {
     const pad = [...(navigator.getGamepads?.() || [])].find(Boolean);
     if (!pad) return;
-    const map = { 0: "nextItem", 1: "menu", 2: "pulse", 3: "view", 4: "prevMode", 5: "nextMode",
-                  9: "menu", 12: "up", 13: "down", 14: "prevMode", 15: "nextMode" };
+    const map = { 0: "nod2", 1: "pulse", 3: "view", 4: "prevMode", 5: "nextMode", 9: "panel", 14: "prevMode", 15: "nextMode" };
     const down = pad.buttons.map(b => b.pressed);
-    // חלק מהשלטים הקטנים שולחים את החיצים כצירים
-    const [x = 0, y = 0] = pad.axes;
+    const [x = 0] = pad.axes;                       // חלק מהשלטים שולחים את החיצים כצירים
     down[14] = down[14] || x < -0.6;
     down[15] = down[15] || x > 0.6;
-    down[12] = down[12] || y < -0.6;
-    down[13] = down[13] || y > 0.6;
     for (const [i, action] of Object.entries(map)) if (down[i] && !this.held[i]) this.act(action);
     this.held = down;
   },
 
   // ---------- תנועות ראש ----------
   // משתמשים בכיוון כוח הכבידה. תנועה מהירה מתרחקת מ"קו הבסיס", ותנועה איטית לא
-  axes: { roll: null, pitch: null },
-  nodTimer: null,
+  axes: {},
+  rotation: 0,           // מהירות סיבוב הראש, במעלות לשנייה
   lastTime: 0,
+  lastNod: 0,
+  lockUntil: 0,
 
   async startMotion() {
     if (typeof DeviceMotionEvent === "undefined") return;
@@ -55,13 +49,11 @@ const Input = {
     addEventListener("devicemotion", e => this.motion(e));
   },
 
-  rotation: 0,       // מהירות סיבוב הראש, במעלות לשנייה
-
   motion(event) {
     const r = event.rotationRate;
     if (r) this.rotation = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
     const g = event.accelerationIncludingGravity;
-    if (!g || g.x === null || !this.options.gestures) return;
+    if (!g || g.x === null) return;
     const now = performance.now() / 1000;
     const dt = Math.min(now - this.lastTime, 0.1);
     this.lastTime = now;
@@ -74,41 +66,38 @@ const Input = {
     const roll = Math.atan2(x, y) * deg;
     const pitch = Math.atan2(g.z, Math.hypot(x, y)) * deg;
 
-    const side = this.flick("roll", roll, dt, now);
-    const nod = this.flick("pitch", pitch, dt, now);
+    // תמיד מעדכנים את קווי הבסיס, כדי שהכול יהיה מוכן כשמפעילים
+    const side = this.flick("roll", roll, dt, now, this.options.strength);
+    const nod = this.flick("pitch", pitch, dt, now, this.options.nod);
+    if (!this.options.enabled || now < this.lockUntil) return;
 
-    if (side && Math.abs(this.axes.pitch.dev) < this.options.strength) {
-      const right = (side < 0) !== this.options.flip;     // הטיה ימינה
-      if (this.menuOpen()) this.act(right ? "up" : "down");
-      else this.act(right ? "nextMode" : "prevMode");
-    } else if (nod > 0) {
-      if (this.nodTimer) {                                  // שני הנהונים = תפריט
-        clearTimeout(this.nodTimer);
-        this.nodTimer = null;
-        this.act("menu");
-      } else {
-        this.nodTimer = setTimeout(() => {
-          this.nodTimer = null;
-          if (this.menuOpen()) this.act("nextItem");        // הנהון בודד בתפריט
-        }, 900);
-      }
+    // הנהון בכל כיוון נספר (כך לא תלוי בציר של המכשיר), ושני הנהונים תוך 1.6 שניות = פקודה
+    if (nod) {
+      if (this.lastNod && now - this.lastNod < 1.6) {
+        this.lastNod = 0;
+        this.lockUntil = now + 1.5;
+        this.act("nod2");
+      } else this.lastNod = now;
+    } else if (side && this.options.tilt) {
+      const right = (side < 0) !== this.options.flip;
+      this.act(right ? "nextMode" : "prevMode");
     }
   },
 
-  flick(name, value, dt, now) {
+  flick(name, value, dt, now, threshold) {
     let a = this.axes[name];
     if (!a) a = this.axes[name] = { base: value, fast: value, dev: 0, armed: true, fired: 0 };
     const wrap = d => ((d + 540) % 360) - 180;
     a.fast += wrap(value - a.fast) * Math.min(1, dt / 0.05);
     a.base += wrap(a.fast - a.base) * Math.min(1, dt / 0.7);
     a.dev = wrap(a.fast - a.base);
-    if (a.armed && Math.abs(a.dev) > this.options.strength) {
+    if (a.armed && Math.abs(a.dev) > threshold) {
       a.armed = false;
       a.fired = now;
       return Math.sign(a.dev);
     }
     // מוכנים שוב רק אחרי שהראש חזר ועבר זמן קצר, כדי שהחזרה לא תיספר
-    if (!a.armed && now - a.fired > 0.55 && Math.abs(a.dev) < this.options.strength * 0.4) a.armed = true;
+    if (!a.armed && now - a.fired > 0.4 && Math.abs(a.dev) < threshold * 0.4) a.armed = true;
     return 0;
   }
 };

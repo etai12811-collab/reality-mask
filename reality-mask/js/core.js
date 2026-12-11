@@ -91,7 +91,20 @@ const GL = {
     return { fb, tex: textures[0], textures, w, h };
   },
 
-  // מצייר מלבן מלא. מספר -> float, מערך -> וקטור, WebGLTexture -> דוגם, {int} -> שלם
+  // משחרר זיכרון של יעד ציור
+  release(target) {
+    if (!target) return;
+    this.gl.deleteFramebuffer(target.fb);
+    target.textures.forEach(t => this.gl.deleteTexture(t));
+  },
+
+  // מידות עם צלע ארוכה מוגבלת, באותו יחס של המצלמה
+  fit(w, h, long) {
+    const k = Math.min(1, long / Math.max(w, h));
+    return [Math.round(w * k), Math.round(h * k)];
+  },
+
+  // מצייר מלבן מלא. מספר -> float, מערך -> וקטור, WebGLTexture -> דוגם, {int} -> שלם, {array} -> מערך טקסטורות
   draw(prog, uniforms, target, w, h) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
@@ -103,6 +116,10 @@ const GL = {
       if (v instanceof WebGLTexture) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, v);
+        gl.uniform1i(loc, unit++);
+      } else if (v.array) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, v.array);
         gl.uniform1i(loc, unit++);
       } else if (typeof v === "number") gl.uniform1f(loc, v);
       else if (v.int !== undefined) gl.uniform1i(loc, v.int);
