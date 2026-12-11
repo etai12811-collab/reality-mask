@@ -27,7 +27,7 @@
     { id: "tilt", name: "החלפת מצב בהטיית ראש", options: ["כבוי", "פועל"], value: 0 },
     { id: "flip", name: "כיוון הטיה", options: ["רגיל", "הפוך"], value: 0 },
     { id: "strength", name: "חדות הטיה נדרשת", min: 8, max: 35, step: 1, value: 16 },
-    { id: "intro", name: "פתיח בהפעלה", options: ["פועל", "כבוי"], value: 0 }
+    { id: "intro", name: "פתיח STUDIO 7 אחרי ההנהון הראשון", options: ["פועל", "כבוי"], value: 0 }
   ];
   const find = id => GLOBAL.find(p => p.id === id);
   const global = id => App.get("global", find(id));
@@ -40,7 +40,7 @@
 
   let stream = null, demo = null, cameraTex, cameras = [], mics = [], micStream = null, diag = "";
   let phase = "boot", phaseStart = 0, banner = null, panelOpen = false;
-  let modeIndex = 0, activeMode = null, soundCued = false;
+  let modeIndex = 0, activeMode = null;
   let last = 0, lastVideoTime = -1, lastMotion = 0, prevGray = null;
   const motion = { amount: 0, side: 0, spread: 0 };
   const small = Object.assign(document.createElement("canvas"), { width: 64, height: 36 });
@@ -179,9 +179,12 @@
   }
 
   function act(action) {
-    if (action === "nod2") (phase === "run" ? step(1) : startShow());
-    else if (action === "nextMode") (phase === "run" ? step(1) : startShow());
-    else if (action === "prevMode") (phase === "run" ? step(-1) : startShow());
+    if (["nod2", "nextMode", "prevMode"].includes(action)) {
+      // ראש ← פתיח ← ראש עם הסבר ← המצבים
+      if (phase === "wait") beginIntro();
+      else if (phase === "ready") startShow();
+      else if (phase === "run") step(action === "prevMode" ? -1 : 1);
+    }
     else if (action === "pulse") activeMode?.pulse?.();
     else if (action === "view") { App.step("global", find("view"), 1); refreshPanel(); }
     else if (action === "panel") togglePanel();
@@ -225,7 +228,7 @@
       { title: "תמונה ומצלמה", items: ["view", "sharp", "lensType", "resolution", "camera", "zoom", "sep", "size", "lens", "mirror"].map(id => field("global", find(id))) },
       { title: "שמע", items: ["volume", "clean", "micDevice"].map(id => field("global", find(id))) },
       { title: "תנועות ראש", items: ["gestures", "nod", "tilt", "flip", "strength", "intro"].map(id => field("global", find(id))) },
-      { title: "אבחון", items: [{ kind: "info", text: diag || "אין מצלמה (הדגמה)" }, { kind: "info", text: Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו" }] }
+      { title: "אבחון", items: [{ kind: "info", text: diag || "אין מצלמה (הדגמה)" }, { kind: "info", text: Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו" }, { kind: "info", text: "דגם הראש: head.obj (סופק על ידי יוצר הפרויקט)" }] }
     ];
   }
 
@@ -252,9 +255,14 @@
     activeMode = null;
     Sound.use({});
     banner = null;
-    phase = global("intro") === 0 ? "intro" : "wait";
+    phase = "wait";                       // מסך הראש הראשון, מחכה להנהון כפול
     phaseStart = performance.now() / 1000;
-    soundCued = false;
+  }
+
+  function beginIntro() {
+    Sound.cue("tick");
+    phase = global("intro") === 0 ? "intro" : "ready";
+    phaseStart = performance.now() / 1000;
   }
 
   // ---------- לולאת הציור ----------
@@ -287,8 +295,7 @@
     }
 
     Input.pollGamepad();
-    if (phase === "intro" && t - phaseStart > Holo.INTRO) { phase = "wait"; phaseStart = t; }
-    if (phase === "intro" && !soundCued) { Sound.cue("tick"); soundCued = true; }
+    if (phase === "intro" && t - phaseStart > Holo.INTRO) { phase = "ready"; phaseStart = t; }
 
     const env = {
       camera: cameraTex, dt, newFrame, motion, level: Sound.level(), rotation: Input.rotation,

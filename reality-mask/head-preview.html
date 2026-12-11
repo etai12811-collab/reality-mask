@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="he"><head><meta charset="utf-8"><title>תצוגת ההולוגרמה</title>
+<style>html,body{margin:0;height:100%;background:#0b1118;overflow:hidden}canvas{width:100vw;height:100vh;object-fit:contain;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script src="js/headmodel.js"></script>
+<script src="js/holohead.js"></script>
+<script src="js/holo.js"></script>
+<script>
+const c = document.getElementById("c"); c.width = Holo.W; c.height = Holo.H;
+const ctx = c.getContext("2d");
+const q = new URLSearchParams(location.search);
+const stage = q.get("stage") || "wait";
+(function loop(ms) {
+  requestAnimationFrame(loop);
+  if (q.get("big")) { ctx.clearRect(0, 0, Holo.W, Holo.H); HoloHead.draw(ctx, ms / 1000, Holo.W / 2, 440, 2.5, 1); return; }
+  Holo.draw(ctx, { phase: stage, t: 5, time: ms / 1000, soundLocked: false, banner: null, modes: [{en:"TRAILS"},{en:"SLOW MOTION"},{en:"ECHO VISION"}] });
+})(0);
+</script></body></html>

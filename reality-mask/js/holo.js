@@ -89,52 +89,58 @@ const Holo = {
     this.text(ctx, "REALITY MASK   //   PERCEPTION INSTRUMENT", W / 2, 665, 30, c((t - 3.4) / 0.8) * a, 8, "400");
   },
 
-  // סימן הנהון מונפש: ראש בפרופיל שמהנהן פעמיים, ושני חצים שנדלקים איתו
-  nodIcon(ctx, time, cx, cy, alpha) {
-    const cycle = time % 3.2;
-    const nod = cycle < 1.8 ? Math.max(0, Math.sin(2 * Math.PI * cycle / 0.9)) : 0;
-    ctx.save();
-    ctx.translate(cx, cy + 70);                         // נקודת הצוואר
-    ctx.rotate(nod * 0.5);
-    ctx.shadowColor = "rgba(80,230,255,0.95)";
-    ctx.shadowBlur = 22;
-    ctx.strokeStyle = `rgba(170,252,255,${alpha})`;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.arc(0, -90, 68, 0, Math.PI * 2);                // ראש
-    ctx.moveTo(66, -92); ctx.lineTo(92, -70); ctx.lineTo(64, -62);   // אף
-    ctx.moveTo(-18, 0); ctx.lineTo(-18, 30); ctx.moveTo(18, 0); ctx.lineTo(18, 30); // צוואר
-    ctx.stroke();
-    ctx.fillStyle = `rgba(215,255,255,${alpha})`;
-    ctx.beginPath(); ctx.arc(34, -108, 6, 0, Math.PI * 2); ctx.fill();   // עין
-    ctx.restore();
-
+  // שני חצים שנדלקים עם כל הנהון של הראש
+  arrows(ctx, time, x, y, alpha) {
+    const cycle = time % 3.2, nod = cycle < 1.8 ? Math.max(0, Math.sin(2 * Math.PI * cycle / 0.9)) : 0;
     for (let i = 0; i < 2; i++) {
-      const lit = nod > 0.25 && (i === Math.floor(cycle / 0.9)) ? 1 : 0.28;
+      const lit = nod > 0.25 && i === Math.floor(cycle / 0.9) ? 1 : 0.28, yy = y + i * 46;
       ctx.save();
       ctx.shadowColor = "rgba(80,230,255,0.95)";
       ctx.shadowBlur = 18 * lit;
       ctx.strokeStyle = `rgba(190,255,255,${alpha * lit})`;
       ctx.lineWidth = 6;
       ctx.beginPath();
-      const y = cy + 205 + i * 44;
-      ctx.moveTo(cx - 42, y); ctx.lineTo(cx, y + 30); ctx.lineTo(cx + 42, y);
+      ctx.moveTo(x - 36, yy); ctx.lineTo(x, yy + 26); ctx.lineTo(x + 36, yy);
       ctx.stroke();
       ctx.restore();
     }
   },
+  // ספרות בינאריות צפות ברקע, כמו בהדמיה
+  digits(ctx, time, alpha) {
+    if (!this.bits) this.bits = Array.from({ length: 46 }, () => ({ x: Math.random() * this.W, y: Math.random() * this.H, v: Math.random() < 0.5 ? "0" : "1", s: 16 + Math.random() * 18, sp: 6 + Math.random() * 16, ph: Math.random() * 6 }));
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(80,230,255,0.9)";
+    ctx.shadowBlur = 8;
+    for (const b of this.bits) {
+      const y = ((b.y - time * b.sp) % this.H + this.H) % this.H;
+      if (Math.sin(time * 0.7 + b.ph) > 0.97) b.v = b.v === "0" ? "1" : "0";
+      ctx.fillStyle = `rgba(110,245,255,${alpha * (0.2 + 0.35 * (0.5 + 0.5 * Math.sin(time + b.ph)))})`;
+      ctx.font = `${b.s}px monospace`;
+      ctx.fillText(b.v, b.x, y);
+    }
+    ctx.restore();
+  },
 
   prompt(ctx, st) {
     const { W } = this, time = st.time;
-    const a = (0.92 + 0.08 * Math.sin(time * 19)) * this.clamp(st.t / 0.8);
-    this.brackets(ctx, 150, 90, W - 150, 880, 60, a);
-    this.nodIcon(ctx, time, W / 2, 190, a);
-    this.text(ctx, "NOD DOWN TWICE", W / 2, 575, 92, a, 14);
-    this.text(ctx, "TO ENTER THE MASK", W / 2, 662, 44, a, 12, "400");
-    const names = st.modes.map(m => m.en).join("   ·   ");
-    this.text(ctx, names, W / 2, 770, 34, a * 0.9, 6, "600");
-    this.text(ctx, `${st.modes.length} MODES   —   NOD TWICE AGAIN TO SWITCH`, W / 2, 826, 28, a * 0.8, 6, "400");
-    if (st.soundLocked) this.text(ctx, "TAP SCREEN ONCE TO ENABLE SOUND", W / 2, 885, 24, a * 0.7 * (0.5 + 0.5 * Math.sin(time * 3)), 5, "400");
+    const a = (0.93 + 0.07 * Math.sin(time * 19)) * this.clamp(st.t / 0.8);
+    this.brackets(ctx, 150, 60, W - 150, 930, 60, a);
+    this.digits(ctx, time, a);
+    HoloHead.draw(ctx, time, W / 2 - 20, 300, 1.55, a);
+    this.arrows(ctx, time, W / 2 + 270, 290, a);
+    if (st.phase === "wait") {
+      this.text(ctx, "NOD DOWN TWICE", W / 2, 745, 92, a, 14);
+      this.text(ctx, "TO ENTER THE MASK", W / 2, 835, 44, a, 12, "400");
+    } else {
+      const n = st.modes.length;
+      this.text(ctx, `${n} MODES`, W / 2, 725, 80, a, 16);
+      this.text(ctx, st.modes.map(m => m.en).join("   ·   "), W / 2, 795, 36, a * 0.95, 6, "600");
+      this.text(ctx, "NOD DOWN TWICE TO SWITCH BETWEEN THEM", W / 2, 845, 30, a * 0.9, 6, "400");
+      this.text(ctx, "NOD NOW TO BEGIN", W / 2, 895, 38, a * (0.6 + 0.4 * Math.sin(time * 4)), 10, "600");
+    }
+    if (st.soundLocked) this.text(ctx, "TAP SCREEN ONCE TO ENABLE SOUND", W / 2, 925, 22, a * 0.7 * (0.5 + 0.5 * Math.sin(time * 3)), 5, "400");
   },
 
   banner(ctx, b, time) {
@@ -152,7 +158,7 @@ const Holo = {
     ctx.clearRect(0, 0, this.W, this.H);
     let drew = false;
     if (st.phase === "intro") { this.title(ctx, st.t, st.time); drew = true; }
-    else if (st.phase === "wait") { this.prompt(ctx, st); drew = true; }
+    else if (st.phase === "wait" || st.phase === "ready") { this.prompt(ctx, st); drew = true; }
     if (st.banner) { this.banner(ctx, st.banner, st.time); drew = true; }
     if (drew) this.scan(ctx, st.time);
     return drew;
