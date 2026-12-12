@@ -4,8 +4,8 @@
 
 (() => {
   const $ = id => document.getElementById(id);
-  const SHOW_ORDER = ["trails", "slow", "echo", "shards"];      // סדר המצבים בהופעה
-  const SHOW_DEFAULT = { trails: true, slow: true, echo: true, shards: false };
+  const SHOW_ORDER = ["trails", "slow", "echo"];      // סדר המצבים בהופעה
+  const SHOW_DEFAULT = { trails: true, slow: true, echo: true };
   const RES = [[1920, 1080], [2560, 1440], [3840, 2160], [1280, 720]];
 
   const GLOBAL = [
