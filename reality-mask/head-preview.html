@@ -9,7 +9,7 @@
 const c = document.getElementById("c"); c.width = Holo.W; c.height = Holo.H;
 const ctx = c.getContext("2d");
 const q = new URLSearchParams(location.search);
-const stage = q.get("stage") || "wait";
+const stage = q.get("stage") || "ready";
 (function loop(ms) {
   requestAnimationFrame(loop);
   if (q.get("big")) { ctx.clearRect(0, 0, Holo.W, Holo.H); HoloHead.draw(ctx, ms / 1000, Holo.W / 2, 440, 2.5, 1); return; }

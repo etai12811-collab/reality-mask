@@ -130,16 +130,11 @@ const Holo = {
     this.digits(ctx, time, a);
     HoloHead.draw(ctx, time, W / 2 - 20, 300, 1.55, a);
     this.arrows(ctx, time, W / 2 + 270, 290, a);
-    if (st.phase === "wait") {
-      this.text(ctx, "NOD DOWN TWICE", W / 2, 745, 92, a, 14);
-      this.text(ctx, "TO ENTER THE MASK", W / 2, 835, 44, a, 12, "400");
-    } else {
-      const n = st.modes.length;
-      this.text(ctx, `${n} MODES`, W / 2, 725, 80, a, 16);
-      this.text(ctx, st.modes.map(m => m.en).join("   ·   "), W / 2, 795, 36, a * 0.95, 6, "600");
-      this.text(ctx, "NOD DOWN TWICE TO SWITCH BETWEEN THEM", W / 2, 845, 30, a * 0.9, 6, "400");
-      this.text(ctx, "NOD NOW TO BEGIN", W / 2, 895, 38, a * (0.6 + 0.4 * Math.sin(time * 4)), 10, "600");
-    }
+    const n = st.modes.length;
+    this.text(ctx, `${n} MODES`, W / 2, 725, 80, a, 16);
+    this.text(ctx, st.modes.map(m => m.en).join("   ·   "), W / 2, 795, 36, a * 0.95, 6, "600");
+    this.text(ctx, "NOD DOWN TWICE TO SWITCH BETWEEN THEM", W / 2, 845, 30, a * 0.9, 6, "400");
+    this.text(ctx, "NOD NOW TO BEGIN", W / 2, 895, 38, a * (0.6 + 0.4 * Math.sin(time * 4)), 10, "600");
     if (st.soundLocked) this.text(ctx, "TAP SCREEN ONCE TO ENABLE SOUND", W / 2, 925, 22, a * 0.7 * (0.5 + 0.5 * Math.sin(time * 3)), 5, "400");
   },
 
@@ -158,7 +153,11 @@ const Holo = {
     ctx.clearRect(0, 0, this.W, this.H);
     let drew = false;
     if (st.phase === "intro") { this.title(ctx, st.t, st.time); drew = true; }
-    else if (st.phase === "wait" || st.phase === "ready") { this.prompt(ctx, st); drew = true; }
+    else if (st.phase === "ready") { this.prompt(ctx, st); drew = true; }
+    else if (st.phase === "wait") {                     // מצלמה רגילה, בלי הולוגרמה
+      if (st.covering) { this.text(ctx, "RELEASE TO ENTER", this.W / 2, this.H / 2, 72, 1, 14); drew = true; }
+      else if (st.soundLocked) { this.text(ctx, "TAP SCREEN ONCE TO ENABLE SOUND", this.W / 2, 925, 22, 0.7, 5, "400"); return true; }
+    }
     if (st.banner) { this.banner(ctx, st.banner, st.time); drew = true; }
     if (drew) this.scan(ctx, st.time);
     return drew;

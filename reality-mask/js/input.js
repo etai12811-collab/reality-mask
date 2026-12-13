@@ -76,7 +76,7 @@ const Input = {
       if (this.lastNod && now - this.lastNod < 1.6) {
         this.lastNod = 0;
         this.lockUntil = now + 1.5;
-        this.act("nod2");
+        this.act("nod2", "head");
       } else this.lastNod = now;
     } else if (side && this.options.tilt) {
       const right = (side < 0) !== this.options.flip;

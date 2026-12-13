@@ -46,6 +46,8 @@
   const small = Object.assign(document.createElement("canvas"), { width: 64, height: 36 });
   const smallCtx = small.getContext("2d", { willReadFrequently: true });
   const mode = () => App.modes[modeIndex];
+  // כיסוי העדשה: בהירות ופרטים של התמונה, וכמה זמן היא מכוסה
+  const lens = { mean: 0, std: 0, base: null, clear: 0, covered: 0, armed: false };
 
   // ---------- מצלמה ומיקרופון ----------
 
@@ -103,9 +105,13 @@
   function demoSource() {
     const c = Object.assign(document.createElement("canvas"), { width: 960, height: 540 });
     const g = c.getContext("2d");
+    let covered = false;                    // לבדיקה: החזקת המקש C מדמה יד על העדשה
+    addEventListener("keydown", e => { if (e.code === "KeyC") covered = true; });
+    addEventListener("keyup", e => { if (e.code === "KeyC") covered = false; });
     return {
       canvas: c,
       draw(t) {
+        if (covered) { g.fillStyle = "#050302"; g.fillRect(0, 0, 960, 540); return; }
         g.fillStyle = "#26303a"; g.fillRect(0, 0, 960, 540);
         g.fillStyle = "#8a7a5c"; g.fillRect(80, 300, 200, 180); g.fillRect(680, 90, 160, 220);
         g.strokeStyle = "#cfd8e0"; g.lineWidth = 6; g.strokeRect(360, 120, 200, 300);
@@ -121,6 +127,7 @@
     const d = smallCtx.getImageData(0, 0, 64, 36).data;
     const gray = new Float32Array(64 * 36);
     for (let i = 0; i < gray.length; i++) gray[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    watchLens(gray, Math.min(dt, 0.2));
     if (prevGray) {
       let left = 0, right = 0, changed = 0;
       for (let i = 0; i < gray.length; i++) {
@@ -137,6 +144,28 @@
       motion.side += (side - motion.side) * Math.min(1, dt * 4);
     }
     prevGray = gray;
+  }
+
+  // מסך הכניסה: מסתירים לרגע את העדשה ומשחררים. לפני ההסתרה צריך לראות תמונה רגילה,
+  // כך שהמסך השחור של עליית המצלמה או טלפון שמונח על השולחן לא מפעילים
+  function watchLens(gray, dt) {
+    let sum = 0, sq = 0;
+    for (const v of gray) { sum += v; sq += v * v; }
+    lens.mean = sum / gray.length;
+    lens.std = Math.sqrt(Math.max(0, sq / gray.length - lens.mean * lens.mean));
+    if (phase !== "wait" || panelOpen) return;
+    const dark = lens.mean < 35 || (lens.std < 20 && lens.base !== null && lens.mean < lens.base * 0.7);
+    if (dark) {
+      if (lens.armed) lens.covered += dt;
+      lens.clear = 0;
+      if (lens.covered > 6) { lens.armed = false; lens.covered = 0; }
+      return;
+    }
+    if (lens.covered >= 0.5) { lens.covered = 0; lens.armed = false; beginIntro(); return; }
+    lens.covered = 0;
+    lens.base = lens.base === null ? lens.mean : lens.base + (lens.mean - lens.base) * 0.03;
+    lens.clear += dt;
+    if (lens.clear > 1.2) lens.armed = true;
   }
 
   // ---------- זרימת ההופעה ----------
@@ -178,10 +207,10 @@
     enterMode(list[(pos + dir + list.length * 2) % list.length]);
   }
 
-  function act(action) {
+  function act(action, source) {
     if (["nod2", "nextMode", "prevMode"].includes(action)) {
       // ראש ← פתיח ← ראש עם הסבר ← המצבים
-      if (phase === "wait") beginIntro();
+      if (phase === "wait") { if (source !== "head") beginIntro(); }     // בכניסה: רק כיסוי עדשה (או מקש/שלט)
       else if (phase === "ready") startShow();
       else if (phase === "run") step(action === "prevMode" ? -1 : 1);
     }
@@ -219,7 +248,7 @@
           kind: "buttons",
           buttons: [
             { label: "פתיח מחדש", onClick: () => { togglePanel(false); restartIntro(); } },
-            { label: "הדמיית הנהון כפול", onClick: () => { togglePanel(false); act("nod2"); } }
+            { label: "המשך (כמו הנהון כפול)", onClick: () => { togglePanel(false); act("nod2"); } }
           ]
         }]
       },
@@ -228,7 +257,7 @@
       { title: "תמונה ומצלמה", items: ["view", "sharp", "lensType", "resolution", "camera", "zoom", "sep", "size", "lens", "mirror"].map(id => field("global", find(id))) },
       { title: "שמע", items: ["volume", "clean", "micDevice"].map(id => field("global", find(id))) },
       { title: "תנועות ראש", items: ["gestures", "nod", "tilt", "flip", "strength", "intro"].map(id => field("global", find(id))) },
-      { title: "אבחון", items: [{ kind: "info", text: diag || "אין מצלמה (הדגמה)" }, { kind: "info", text: Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו" }, { kind: "info", text: "דגם הראש: head.obj (סופק על ידי יוצר הפרויקט)" }] }
+      { title: "אבחון", items: [{ kind: "info", text: diag || "אין מצלמה (הדגמה)" }, { kind: "info", text: Sound.stereo ? "מיקרופון: סטריאו" : "מיקרופון: מונו" }, { kind: "info", text: `בהירות ${Math.round(lens.mean)} · פרטים ${Math.round(lens.std)}` }, { kind: "info", text: "דגם הראש: head.obj (סופק על ידי יוצר הפרויקט)" }] }
     ];
   }
 
@@ -255,7 +284,8 @@
     activeMode = null;
     Sound.use({});
     banner = null;
-    phase = "wait";                       // מסך הראש הראשון, מחכה להנהון כפול
+    phase = "wait";                       // מצלמה רגילה לכיול, מחכה לכיסוי העדשה
+    Object.assign(lens, { base: null, clear: 0, covered: 0, armed: false });
     phaseStart = performance.now() / 1000;
   }
 
@@ -317,7 +347,7 @@
     if (banner && t - banner.start > Holo.BANNER) banner = null;
     const shown = Holo.draw(View.hudCtx, {
       phase, t: t - phaseStart, time: t, banner: banner && { ...banner, t: t - banner.start },
-      modes: showModes().map(i => App.modes[i]), soundLocked: Sound.ctx && Sound.ctx.state !== "running"
+      modes: showModes().map(i => App.modes[i]), soundLocked: Sound.ctx && Sound.ctx.state !== "running", covering: lens.covered >= 0.5
     });
     View.hudAlpha = shown ? 1 : 0;
     if (shown) View.uploadHud();
